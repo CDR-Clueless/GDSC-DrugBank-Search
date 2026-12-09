@@ -13,6 +13,7 @@ import multiprocessing as mp
 import random
 import numpy as np
 import pandas as pd
+from scipy.optimize import curve_fit
 from matplotlib import pyplot as plt
 import json
 
@@ -44,18 +45,35 @@ from file_imports import import_crispr
 def main():
     plot_cellLine_meanVar()
 
-def plot_cellLine_meanVar():
+def plot_cellLine_meanVar(plot_lineFit: bool = True):
     crispr = import_crispr()
     means = {gene: np.mean(crispr[gene].values) for gene in crispr.columns}
     vars = {gene: np.var(crispr[gene].values) for gene in crispr.columns}
     data = {gene: {"mean": means[gene], "variance": vars[gene]} for gene in crispr.columns}
     df = pd.DataFrame(data).T
+    df["gene"] = df.index
     plt.scatter(df["mean"], df["variance"])
     plt.xlabel("Mean Gene Essentiality")
     plt.ylabel("Gene Essentiality Variance")
     plt.title("Gene Essentiality Distribution Characteristics")
+    # Plot line of best fit if desired
+    if(plot_lineFit):
+        param, param_cov = curve_fit(xsquredLine, df["mean"].values, df["variance"].values)
+        xs = np.linspace(min(df["mean"]), max(df["mean"]), 100)
+        ys = xsquredLine(xs, *param)
+        plt.plot(xs, ys, color = "green")
+    rel = df.loc[(df["mean"] < 0.25) & (df["variance"] > 0.12)]
+    rel2 = df.loc[(df["mean"] < 0.4) & (df["variance"] > 0.15)]
+    rel = pd.concat([rel, rel2], ignore_index=True)
+    rel.sort_values(by = "mean", inplace = True)
+    with open("essentiality_meanVar_anomalies.txt", "w") as f:
+        f.write("\n".join(rel["gene"].values))
+    plt.scatter(rel["mean"].values, rel["variance"].values, color = "orange")
     plt.show()
     return
+
+def xsquredLine(x: np.ndarray, a: float, b: float):
+    return (a*np.power(x, 2.)) + (b * x)
     
 
 def plot_cellLine_distances(cpu_count: int = max(1, mp.cpu_count()-2)):
