@@ -43,37 +43,82 @@ DEFAULT_OUTPUT_DIR: str = os.path.join("Data", "Results", "Cell-Line-Distances")
 from file_imports import import_crispr
 
 def main():
-    plot_cellLine_meanVar()
+    plot_cellLine_meanVar(dataType="effect")
 
-def plot_cellLine_meanVar(plot_lineFit: bool = True):
-    crispr = import_crispr()
+class basicEquations:
+    def static(self, x: np.ndarray, a: float):
+        return np.full(x.shape[0], fill_value=a)
+
+    def linear(self, x: np.ndarray, a: float, b: float):
+        return (a*x) + b
+
+    def quadratic(self, x: np.ndarray, a: float, b: float, c: float):
+        return (a*np.power(x, 2.)) + (b*x) + c
+
+def plot_cellLine_meanVar(plot_lineFit: bool = True, dataType = "dependency"):
+    dataType = dataType.lower().strip().replace("_","")
+    validDtypes = {"dependency": DEFAULT_CRISPR_FILE,
+                   "effect": os.path.join("Data", "Raw Data", "DepMap", "CRISPRGeneEffect.csv"),
+                   "effectuncorrected": os.path.join("Data", "Raw Data", "DepMap", "CRISPRGeneEffectUncorrected.csv")}
+    if(dataType in validDtypes):
+        crispr = import_crispr(crisprLoc=validDtypes[dataType])
+    else:
+        print(f"Invalid Data Type: {dataType}. Valid types: {validDtypes.keys()}")
+        return
     means = {gene: np.mean(crispr[gene].values) for gene in crispr.columns}
     vars = {gene: np.var(crispr[gene].values) for gene in crispr.columns}
     data = {gene: {"mean": means[gene], "variance": vars[gene]} for gene in crispr.columns}
     df = pd.DataFrame(data).T
+    # Copy index into column so it's not lost by later sorting/slicing
     df["gene"] = df.index
-    plt.scatter(df["mean"], df["variance"])
-    plt.xlabel("Mean Gene Essentiality")
-    plt.ylabel("Gene Essentiality Variance")
-    plt.title("Gene Essentiality Distribution Characteristics")
+    fig, ax = plt.subplots()
+    ax.scatter(df["mean"], df["variance"])
+    if(dataType=="dependency"):
+        ax.set_xlabel("Mean Gene Essentiality")
+        ax.set_ylabel("Gene Essentiality Variance")
+        ax.set_title("Gene Essentiality Distribution Characteristics")
+    else:
+        ax.set_xlabel("Mean Gene Effect")
+        ax.set_ylabel("Gene Effect Variance")
+        if(dataType=="effect"):
+            ax.set_title("Gene Effect Distribution Characteristics")
+        else:
+            ax.set_title("Uncorrected Gene Effect Distribution Characteristics")
     # Plot line of best fit if desired
     if(plot_lineFit):
-        param, param_cov = curve_fit(xsquredLine, df["mean"].values, df["variance"].values)
+        equations = basicEquations()
+        sP, sPC = curve_fit(equations.static, df["mean"].values, df["variance"].values)
+        sPE = np.sum(np.power(abs(df["variance"].values - (equations.static(df["mean"].values, *sP))), 2.))
+        sPpE = np.sqrt(np.diag(sPC))
+        lP, lPC = curve_fit(equations.linear, df["mean"].values, df["variance"].values)
+        lPE = np.sum(np.power(abs(df["variance"].values - (equations.linear(df["mean"].values, *lP))), 2.))
+        lPpE = np.sqrt(np.diag(lPC))
+        qP, qPC = curve_fit(equations.quadratic, df["mean"].values, df["variance"].values)
+        qPE = np.sum(np.power(abs(df["variance"].values - (equations.quadratic(df["mean"].values, *qP))), 2.))
+        qPpE = np.sqrt(np.diag(qPC))
+        bestErr = min([sPE, lPE, qPE])
+        if(bestErr == sPE):
+            eq, param = equations.static, sP
+        elif(bestErr == lPE):
+            eq, param = equations.linear, lP
+        elif(bestErr == qPE):
+            eq, param = equations.quadratic, qP
         xs = np.linspace(min(df["mean"]), max(df["mean"]), 100)
-        ys = xsquredLine(xs, *param)
-        plt.plot(xs, ys, color = "green")
-    rel = df.loc[(df["mean"] < 0.25) & (df["variance"] > 0.12)]
-    rel2 = df.loc[(df["mean"] < 0.4) & (df["variance"] > 0.15)]
-    rel = pd.concat([rel, rel2], ignore_index=True)
-    rel.sort_values(by = "mean", inplace = True)
-    with open("essentiality_meanVar_anomalies.txt", "w") as f:
-        f.write("\n".join(rel["gene"].values))
-    plt.scatter(rel["mean"].values, rel["variance"].values, color = "orange")
+        ys = eq(xs, *param)
+        ax.plot(xs, ys, color = "green")
+        paramline = ", ".join([f"{l} = {round(v, 2)}" for l, v in zip([chr(o) for o in range(97, 97 + len(param))], param)])
+        ax.text(0.95, 0.95, paramline, transform=ax.transAxes, va = "top", ha = "right")
+        print(paramline)
+    if(dataType=="dependency"):
+        rel = df.loc[(df["mean"] < 0.25) & (df["variance"] > 0.12)]
+        rel2 = df.loc[(df["mean"] < 0.4) & (df["variance"] > 0.15)]
+        rel = pd.concat([rel, rel2], ignore_index=True)
+        rel.sort_values(by = "mean", inplace = True)
+        with open("essentiality_meanVar_anomalies.txt", "w") as f:
+            f.write("\n".join(rel["gene"].values))
+        ax.scatter(rel["mean"].values, rel["variance"].values, color = "orange")
     plt.show()
     return
-
-def xsquredLine(x: np.ndarray, a: float, b: float):
-    return (a*np.power(x, 2.)) + (b * x)
     
 
 def plot_cellLine_distances(cpu_count: int = max(1, mp.cpu_count()-2)):
