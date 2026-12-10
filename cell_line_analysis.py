@@ -9,6 +9,7 @@ Created 4 Aug 2026
 import os
 from copy import deepcopy
 import multiprocessing as mp
+from collections import defaultdict
 
 import random
 import numpy as np
@@ -43,7 +44,46 @@ DEFAULT_OUTPUT_DIR: str = os.path.join("Data", "Results", "Cell-Line-Distances")
 from file_imports import import_crispr
 
 def main():
-    plot_cellLine_meanVar(dataType="effect")
+    #plot_cellLine_meanVar(dataType="effect")
+    analyse_outliers()
+
+def analyse_outliers():
+    crispr = import_crispr()
+    means = {gene: np.mean(crispr[gene].values) for gene in crispr.columns}
+    vars = {gene: np.var(crispr[gene].values) for gene in crispr.columns}
+    data = {gene: {"mean": means[gene], "variance": vars[gene]} for gene in crispr.columns}
+    df = pd.DataFrame(data).T
+    # Copy index into column so it's not lost by later sorting/slicing
+    df["gene"] = df.index
+    rel = df.loc[(df["mean"] < 0.25) & (df["variance"] > 0.12)]
+    rel2 = df.loc[(df["mean"] < 0.4) & (df["variance"] > 0.15)]
+    outliers = pd.concat([rel, rel2], ignore_index=True)
+    outliers.sort_values(by = "mean", inplace = True)
+    # Get CRISPR outlier genes' lists of essentiality values
+    rel = crispr[outliers["gene"].values]
+    rel = rel.loc[:, ~rel.columns.duplicated()]
+    print(rel.shape)
+    outerCLs = {}
+    # Get the top 50 different cell lines for each of these outlier genes
+    for gene in rel.columns:
+        diffs = abs(np.mean(rel[gene]) - rel[gene])
+        newdf = pd.DataFrame(data = diffs.values, columns = ["Diff"], index = rel.index)
+        newdf.sort_values("Diff", inplace = True)
+        outerCLs[gene] = deepcopy(list(newdf.index[-50:]))
+    # Get counts of these cell lines
+    clCounts = defaultdict(int)
+    for gene in outerCLs:
+        for cl in outerCLs[gene]:
+            clCounts[cl] += 1
+    counts = np.zeros(shape = max(clCounts.values()), dtype = int)
+    for key in clCounts:
+        counts[clCounts[key]-1] += 1
+    plt.bar(range(1, counts.shape[0]+1), counts)
+    plt.xticks(range(1, counts.shape[0]+1), [str(i) for i in range(1, counts.shape[0]+1)])
+    plt.ylabel("Number of Outlier Cell Lines")
+    plt.xlabel("Number of Genes for which Cell Line is Outlier")
+    plt.show()
+    return
 
 class basicEquations:
     def static(self, x: np.ndarray, a: float):
