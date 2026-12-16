@@ -795,6 +795,12 @@ def data_overview():
 
     return
 
+def dist_overview(dist: np.ndarray):
+    dist = dist[~np.isnan(dist)]
+    vals = (np.min(dist), np.quantile(dist, 0.01), np.quantile(dist, 0.25), np.quantile(dist, 0.5), np.quantile(dist, 0.75), np.quantile(dist, 0.99), np.max(dist))
+    keys = [0.0, 0.01, 0.25, 0.5, 0.75, 0.99, 1.0]
+    return {k: v for v, k in zip(vals, keys)}
+
 def main():
     ### Perform initial setup
     initial_setup()
@@ -808,6 +814,42 @@ def main():
         coreCount: int = max(int(coreCount), 1)
     print(f"Using {coreCount} cores")
 
+
+    df = import_allbyall()
+
+    sumRes = (df > 0.15).sum()
+    print(sumRes)
+    print(sumRes[sumRes == max(sumRes)].dropna())
+    print(sumRes[sumRes == min(sumRes)].dropna())
+
+    return
+    # Investigating allxall distribution details
+    df = import_allbyall()
+    #print(df["CEDIRANIB"])
+    #print(dist_overview(df["CEDIRANIB"].values))
+    mi, ma, mir, mar = ("", np.inf), ("", -np.inf), ("", np.inf), ("", -np.inf)
+    for col in df.columns:
+        if(np.max(df[col]) < mi[1]):
+            mi = (col, np.max(df[col]))
+        if(np.max(df[col]) > ma[1]):
+            ma = (col, np.max(df[col]))
+        r = np.max(df[col]) - np.min(df[col])
+        if(r < mir[1]):
+            mir = (col, r)
+        if(r > mar[1]):
+            mar = (col, r)
+    print(mi)
+    print(dist_overview(df[mi[0]].values))
+    print(ma)
+    print(dist_overview(df[ma[0]].values))
+    print(mir)
+    print(dist_overview(df[mir[0]].values))
+    print(mar)
+    print(dist_overview(df[mar[0]].values))
+    
+
+    return
+    ## Getting information about UniProt-determined mitochondria-related proteins and genes
     df = pd.read_csv(os.path.join("Data", "Raw Data", "UniProt_mitochondria-related-proteins.tsv"), sep = "\t")
     df["Gene Names"] = df["Gene Names"].str.split(r"[, ]+", regex=True)
     df = df.explode("Gene Names")
