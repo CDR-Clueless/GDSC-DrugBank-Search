@@ -45,16 +45,26 @@ if(os.path.exists(os.path.join("Local", "localVars.json"))):
 
 
 def main():
-    #translator = import_stringTranslator(stinfoLoc=DEFAULT_STRING_INFO_FILE)
-    #links = import_stringConnections(stlinkLoc=os.path.join("Data", "Raw Data", "STRING", "calculationSTRING-9606-v12.5-experiments_databases.tsv"),
-    #                                 combined_min=600)
-    #output = analysisSTRING(translator, links, coreCount=40)
+    translator = import_stringTranslator(stinfoLoc=DEFAULT_STRING_INFO_FILE)
+    links = import_stringConnections(stlinkLoc=os.path.join("Data", "Raw Data", "STRING", "calculationSTRING-9606-v12.5-experiments_databases.tsv"),
+                                     combined_min=600)
+    analysisSTRING(translator, links, coreCount=40, zCutoff = 3.0)
     #print(check_neighbours(links, 1000, return_counts=True))
-    plot_string(neighbourMean=STRING_NEIGHBOURS_MEAN, legendOverride="Mean")
+    #plot_string(neighbourMean=STRING_NEIGHBOURS_MEDIAN, legendOverride="Median")
 
 def plot_string(fileLoc: str = DEFAULT_ANALYSIS_FILE,
                 neighbourMean: float = STRING_NEIGHBOURS_MEAN, neighbourStd: float = STRING_NEIGHBOURS_STD, threshProp: float = STRING_PROP_THRESH,
                 errMode: str = "deviation", legendOverride: str = "Mean"):
+    """Plotting STRING degrees of separation for putative targets from 'significant' SC cutoffs
+
+    Args:
+        fileLoc (str, optional): _description_. Defaults to DEFAULT_ANALYSIS_FILE.
+        neighbourMean (float, optional): _description_. Defaults to STRING_NEIGHBOURS_MEAN.
+        neighbourStd (float, optional): _description_. Defaults to STRING_NEIGHBOURS_STD.
+        threshProp (float, optional): _description_. Defaults to STRING_PROP_THRESH.
+        errMode (str, optional): _description_. Defaults to "deviation".
+        legendOverride (str, optional): _description_. Defaults to "Mean".
+    """
     # Open analysis fileLoc
     df = pd.read_csv(fileLoc, sep = "\t")
     # Remove rows without valid paths found
@@ -169,7 +179,7 @@ def import_stringConnections(stlinkLoc: str = DEFAULT_STRING_LINK_FILE, hugoLoc:
 def analysisSTRING(stTranslator: pd.DataFrame, stlink: pd.DataFrame,
                    gdscLoc: str = DEFAULT_ALLBYALL, logFile: Optional[Logger] = None,
                    saveDir: str = os.path.join("Data", "Results", "STRING-Analysis"),
-                   coreCount: int = max(mp.cpu_count()-2, 1)):
+                   coreCount: int = max(mp.cpu_count()-2, 1), zCutoff: float = 1.645):
     # Set up logging file
     rLog: bool = False
     if(logFile is not None):
@@ -234,7 +244,7 @@ def analysisSTRING(stTranslator: pd.DataFrame, stlink: pd.DataFrame,
     # Run parallel processing
     try:
         mp.Pool(coreCount).starmap(superSTRINGworker,
-                                    [(deepcopy(g_global), toPass[i], stTranslator, saveDir) for i in range(len(toPass))])
+                                    [(deepcopy(g_global), toPass[i], stTranslator, saveDir, zCutoff) for i in range(len(toPass))])
 
         # Load and concatenate data
         results = []
@@ -246,7 +256,7 @@ def analysisSTRING(stTranslator: pd.DataFrame, stlink: pd.DataFrame,
         badData = [(drug, "", np.nan, "", False) for drug in badDrugs] + [(e.split("-")[0], e.split("-")[1], np.nan, "", False) for e in badDrugGenes]
         results = pd.concat([results, pd.DataFrame(data = badData, columns = results.columns)], ignore_index=True).reset_index()
         # Save new data and remove temporary data
-        rDir = "Gene-Paths.tsv"
+        rDir = f"Z>={zCutoff}_Gene-Paths.tsv"
         if(DEBUG_MODE):
             rDir = "DEBUG-" + rDir
         results.to_csv(os.path.join(saveDir, rDir), sep = "\t", lineterminator="\n", index = False)
@@ -258,11 +268,11 @@ def analysisSTRING(stTranslator: pd.DataFrame, stlink: pd.DataFrame,
         print(f"Failed to run STRING analysis: {e}.\n")
         print(traceback.format_exc())
 
-def superSTRINGworker(network: ig.Graph, batchPart: list, translator: pd.DataFrame, saveDir: str):
+def superSTRINGworker(network: ig.Graph, batchPart: list, translator: pd.DataFrame, saveDir: str, zCutoff: float = 1.645):
     # Passes one form of data to STRING workers; needs to be formatted like this for better optimisation (in terms of memory requirements; slightly worse for time)
     for drug in batchPart:
         try:
-            STRINGworker(deepcopy(network), drug[0], drug[1], translator, saveDir)
+            STRINGworker(deepcopy(network), drug[0], drug[1], translator, saveDir, zCutoff)
         except Exception as e:
             print(f"Error calculating paths for drug {drug}: {e}")
             output = [(drug[1].name, "", np.nan, "", False)]
@@ -273,7 +283,8 @@ def superSTRINGworker(network: ig.Graph, batchPart: list, translator: pd.DataFra
             output.to_csv(os.path.join(saveDir, "tempStar", f"{drug[1].name}-paths.tsv"), sep = "\t", lineterminator = "\n", index = False)
     return
 
-def STRINGworker(network: ig.Graph, startPoints: list, survCorrs: pd.Series, translator: pd.DataFrame, saveDir: str):
+def STRINGworker(network: ig.Graph, startPoints: list, survCorrs: pd.Series, translator: pd.DataFrame, saveDir: str,
+                 zCutoff: float = 1.645):
 
     survCorrs = survCorrs[~np.isnan(survCorrs)]
     # First, apply survivability Correlations to network points
@@ -312,7 +323,7 @@ def STRINGworker(network: ig.Graph, startPoints: list, survCorrs: pd.Series, tra
             cVertex = network.vs.find(current_layer[0])
             # Check if the Survivability Correlation Z-Score is sufficient
             if(cVertex["SC Zscore"] is not None):
-                if(cVertex["SC Zscore"] > 1.645):
+                if(cVertex["SC Zscore"] >= zCutoff):
                     pathIndexes = network.get_shortest_paths(sp, to = cVertex["name"], output = "vpath")
                     # Make sure a valid path is found
                     for pathIndex in pathIndexes:
